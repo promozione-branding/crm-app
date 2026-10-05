@@ -4,17 +4,45 @@
 
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
+
 import BasicInfo from '@/components/user/leads/form/BasicInfo';
 import CompanyInfo from '@/components/user/leads/form/CompanyInfo';
 import DealInfo from '@/components/user/leads/form/DealInfo';
 import CampaignInfo from '@/components/user/leads/form/CampaignInfo';
 import Description from '@/components/user/leads/form/Description';
 
+// ============================================================
+// HELPERS
+// ============================================================
+
+const isUserAdmin = (user) => {
+    if (!user) return false;
+
+    const role = user.roleId;
+
+    // Populated role object
+    if (role && typeof role === 'object') {
+        return role.isSystemRole === true && role.name?.toLowerCase() === 'admin';
+    }
+
+    // roleId is a string (not populated) — can't tell, assume non-admin
+    return false;
+};
+
+// ============================================================
+// COMPONENT
+// ============================================================
+
 export default function NewLead() {
     const [loading, setLoading] = useState(false);
+
+    // Assignable users list for the "Assigned To" dropdown
+    const [users, setUsers] = useState([]);
+    const [usersLoading, setUsersLoading] = useState(true);
+
     const [form, setForm] = useState({
         // Basic
         name: '',
@@ -43,6 +71,63 @@ export default function NewLead() {
         message: '',
     });
 
+    // ========================================================
+    // LOAD CURRENT USER + USERS LIST
+    // ========================================================
+
+    useEffect(() => {
+        let cancelled = false;
+
+        const load = async () => {
+            try {
+                setUsersLoading(true);
+
+                // Fetch both in parallel
+                const [meRes, usersRes] = await Promise.all([
+                    axios.get('/api/user/auth/me', { withCredentials: true }).catch(() => null),
+                    axios.get('/api/user', { params: { limit: 100 }, withCredentials: true }).catch(() => null),
+                ]);
+
+                if (cancelled) return;
+
+                // ---- current user ----
+                const me = meRes?.data?.user || meRes?.data?.data || meRes?.data || null;
+
+                // ---- users list ----
+                // Try several likely shapes
+                const rawList =
+                    usersRes?.data?.data?.users ||
+                    usersRes?.data?.users ||
+                    usersRes?.data?.data ||
+                    usersRes?.data ||
+                    [];
+
+                const list = Array.isArray(rawList) ? rawList : [];
+
+                setUsers(list);
+
+                // ---- auto-fill assignedTo for non-admins ----
+                if (me && !isUserAdmin(me) && me._id) {
+                    setForm((prev) => (prev.assignedTo ? prev : { ...prev, assignedTo: me._id }));
+                }
+            } catch (err) {
+                console.error('Failed to load form data:', err);
+            } finally {
+                if (!cancelled) setUsersLoading(false);
+            }
+        };
+
+        load();
+
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    // ========================================================
+    // HANDLERS
+    // ========================================================
+
     const handleChange = ({ target: { name, value } }) => {
         setForm((prev) => ({
             ...prev,
@@ -68,7 +153,8 @@ export default function NewLead() {
                 companyName: '',
                 gstNumber: '',
 
-                assignedTo: '',
+                // Keep the auto-filled assignee for the next lead
+                assignedTo: form.assignedTo,
                 stage: 'new',
                 priceRange: '',
                 dealValue: '',
@@ -86,6 +172,10 @@ export default function NewLead() {
             setLoading(false);
         }
     };
+
+    // ========================================================
+    // UI
+    // ========================================================
 
     return (
         <div className="bg-surface min-h-screen">
@@ -112,7 +202,9 @@ export default function NewLead() {
             <div className="mx-auto max-w-4xl space-y-4 px-2 py-5 md:py-10">
                 <BasicInfo form={form} handleChange={handleChange} />
                 <CompanyInfo form={form} handleChange={handleChange} />
-                <DealInfo form={form} handleChange={handleChange} />
+
+                <DealInfo form={form} handleChange={handleChange} users={users} usersLoading={usersLoading} />
+
                 <CampaignInfo form={form} handleChange={handleChange} />
                 <Description form={form} handleChange={handleChange} />
             </div>
