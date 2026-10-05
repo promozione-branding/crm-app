@@ -175,9 +175,41 @@ const LeadSchema = new mongoose.Schema(
     { timestamps: true }
 );
 
+// ============================================================
+// INDEXES
+// ============================================================
+
 LeadSchema.index({ companyId: 1, stage: 1 });
 LeadSchema.index({ companyId: 1, assignedTo: 1 });
 LeadSchema.index({ companyId: 1, source: 1 });
 LeadSchema.index({ companyId: 1, createdAt: -1 });
+
+// ------------------------------------------------------------
+// WEBSITE DUPLICATE GUARD
+// ------------------------------------------------------------
+//
+// Prevents the same website lead from being inserted twice.
+//
+// Uniqueness is enforced only when:
+//   - source === 'website'
+//   - phone exists (non-null / non-empty)
+//
+// Admin can still create two manual leads with the same phone.
+// Facebook / Google / other sources are unaffected.
+//
+// partialFilterExpression makes the index apply ONLY to website
+// leads that have a phone value.
+//
+LeadSchema.index(
+    { companyId: 1, source: 1, phone: 1, createdAt: 1 },
+    {
+        unique: true,
+        name: 'website_lead_dedupe',
+        partialFilterExpression: {
+            source: 'website',
+            phone: { $exists: true, $type: 'string', $ne: '' },
+        },
+    }
+);
 
 export default mongoose.models.Lead || mongoose.model('Lead', LeadSchema);

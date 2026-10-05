@@ -63,8 +63,6 @@ async function sendLeadEmail({ to, subject, html }) {
 
 async function findCompanyAdmins(companyId) {
     try {
-        // Find the "admin" role(s). Your existing routes treat admin as
-        // roleId.isSystemRole === true && roleId.name === 'admin'.
         const adminRoles = await Role.find({
             isSystemRole: true,
             name: { $regex: /^admin$/i },
@@ -145,16 +143,13 @@ async function notifyNewLead({ companyId, lead, assignedUser }) {
         const assigneeEmail = assignedUser?.email || null;
         const assigneeName = assignedUser?.name || null;
 
-        // Admin email(s)
         const admins = await findCompanyAdmins(companyId);
         const adminEmails = admins.map((a) => a.email).filter(Boolean);
 
-        // Don't double-send to the assignee if they are also an admin.
         const adminRecipients = adminEmails.filter((e) => e.toLowerCase() !== (assigneeEmail || '').toLowerCase());
 
         const tasks = [];
 
-        // --- Admin emails ---
         if (adminRecipients.length) {
             tasks.push(
                 sendLeadEmail({
@@ -170,7 +165,6 @@ async function notifyNewLead({ companyId, lead, assignedUser }) {
             );
         }
 
-        // --- Assignee email ---
         if (assigneeEmail) {
             tasks.push(
                 sendLeadEmail({
@@ -189,9 +183,38 @@ async function notifyNewLead({ companyId, lead, assignedUser }) {
         if (tasks.length) {
             await Promise.allSettled(tasks);
         }
-        
     } catch (err) {
         console.error('❌ notifyNewLead failed:', err?.message);
+    }
+}
+
+// ============================================================
+// VENDOR FETCH (with timeout)
+// ============================================================
+
+async function fetchVendorLeads(url) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000); // 20s
+
+    try {
+        const response = await fetch(url, {
+            method: 'GET',
+            cache: 'no-store',
+            headers: {
+                Accept: 'application/json',
+                'User-Agent': 'CRM-Sync/1.0',
+            },
+            signal: controller.signal,
+        });
+
+        return response;
+    } catch (err) {
+        if (err?.name === 'AbortError') {
+            throw new Error('Vendor API timeout after 20s');
+        }
+        throw new Error(`Vendor API unreachable: ${err?.message || 'unknown error'}`);
+    } finally {
+        clearTimeout(timeoutId);
     }
 }
 
@@ -264,13 +287,7 @@ export async function syncBrandBnaloLeads(companyId) {
 
         const url = `${BRAND_BNALO_API.replace(/\/+$/, '')}/${encodeURIComponent(sellerId)}`;
 
-        const response = await fetch(url, {
-            method: 'GET',
-            cache: 'no-store',
-            headers: {
-                Accept: 'application/json',
-            },
-        });
+        const response = await fetchVendorLeads(url);
 
         console.log('📡 Vendor API status:', response.status);
 
@@ -365,65 +382,84 @@ export async function syncBrandBnaloLeads(companyId) {
                 }
 
                 // --------------------------------------------
-                // Check duplicates within this company
+                // ATOMIC UPSERT
                 // --------------------------------------------
+                //
+                // findOneAndUpdate + upsert is atomic at the
+                // MongoDB level. Even if two sync ticks run in
+                // parallel, only one insert wins.
+                //
+                // The unique index `website_lead_dedupe` on the
+                // Lead model acts as a final safety net.
+                //
+                // rawResult gives us `lastErrorObject.updatedExisting`
+                // so we can tell insert vs. skip.
 
-                const duplicateQuery = {
+                const upsertKey = {
                     companyId,
                     source: 'website',
+                    phone: phone || undefined,
                     createdAt: {
                         $gte: new Date(leadCreatedAt.getTime() - 1000),
                         $lte: new Date(leadCreatedAt.getTime() + 1000),
                     },
                 };
 
-                if (phone) {
-                    duplicateQuery.phone = phone;
+                const upsertPayload = {
+                    $setOnInsert: {
+                        companyId,
+                        source: 'website',
+                        name: name || 'Website Lead',
+                        phone,
+                        email: email || undefined,
+                        companyName,
+                        gstNumber,
+                        place,
+                        product,
+                        message,
+                        priceRange,
+                        dealValue: 0,
+                        stage: 'new',
+                        status: 'open',
+                        assignedTo: assignedUserId,
+                        assignedAt: assignedUserId ? new Date() : null,
+                        createdAt: leadCreatedAt,
+                        updatedAt: leadUpdatedAt,
+                        activities: [
+                            {
+                                type: 'lead_created',
+                                description: 'Lead imported from BrandBnalo website',
+                            },
+                        ],
+                    },
+                };
+
+                let upsertResult;
+
+                try {
+                    upsertResult = await Lead.findOneAndUpdate(upsertKey, upsertPayload, {
+                        upsert: true,
+                        new: true,
+                        rawResult: true,
+                        setDefaultsOnInsert: true,
+                    });
+                } catch (err) {
+                    // Duplicate key error = a parallel tick won the race.
+                    // Treat as skipped, not failed.
+                    if (err?.code === 11000) {
+                        skipped++;
+                        continue;
+                    }
+                    throw err;
                 }
 
-                const existingLead = await Lead.findOne(duplicateQuery).lean();
+                const lead = upsertResult?.value;
+                const wasInserted = !upsertResult?.lastErrorObject?.updatedExisting;
 
-                if (existingLead) {
+                if (!wasInserted) {
                     skipped++;
                     continue;
                 }
-
-                // --------------------------------------------
-                // Create the lead with automatic assignment
-                // --------------------------------------------
-
-                const lead = await Lead.create({
-                    companyId,
-
-                    source: 'website',
-
-                    name: name || 'Website Lead',
-                    phone,
-                    email: email || undefined,
-                    companyName,
-                    gstNumber,
-                    place,
-                    product,
-                    message,
-                    priceRange,
-
-                    dealValue: 0,
-                    stage: 'new',
-                    status: 'open',
-
-                    assignedTo: assignedUserId,
-                    assignedAt: assignedUserId ? new Date() : null,
-
-                    createdAt: leadCreatedAt,
-                    updatedAt: leadUpdatedAt,
-
-                    activities: [
-                        {
-                            type: 'lead_created',
-                            description: 'Lead imported from BrandBnalo website',
-                        },
-                    ],
-                });
 
                 imported++;
 
@@ -436,7 +472,7 @@ export async function syncBrandBnaloLeads(companyId) {
                 });
 
                 // --------------------------------------------
-                // SEND EMAILS — admin + assignee
+                // SEND EMAILS — only for freshly-inserted leads
                 // Fire-and-forget: never awaited, never blocks sync.
                 // --------------------------------------------
 
