@@ -8,8 +8,7 @@ import { useRouter } from 'next/navigation';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 
-import Dashboarddata from '../../app/dashboard/components/Dashboarddata';
-import PageStats, { usePageStats } from '../../app/dashboard/components/PageStats';
+import StatsHeader from '../../app/dashboard/components/StatsHeader';
 import DynamicTable from '@/components/user/ui/DynamicTable';
 
 // ============================================================
@@ -289,9 +288,6 @@ export default function CallLog() {
     const [search, setSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState('');
 
-    // ---------- PAGE STATS (admin vs non-admin) ----------
-    const { data: statsData, isAdmin, loading: statsLoading } = usePageStats('calls');
-
     // ========================================================
     // FETCH
     // ========================================================
@@ -355,7 +351,7 @@ export default function CallLog() {
             {/* ---------- HEADER (stats) ---------- */}
             <div className="mb-4 sm:mb-5 md:mb-6">
                 <div className="border-app bg-app w-full overflow-hidden rounded-xl border px-2 py-2 shadow-sm sm:rounded-2xl sm:px-4 sm:py-3">
-                    {isAdmin ? <Dashboarddata /> : <PageStats type="calls" data={statsData} loading={statsLoading} />}
+                    <StatsHeader type="calls" />
                 </div>
             </div>
 
