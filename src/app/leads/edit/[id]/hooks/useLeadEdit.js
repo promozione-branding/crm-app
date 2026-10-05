@@ -70,8 +70,8 @@ export default function useLeadEdit() {
                 gstNumber: data.gstNumber || '',
                 assignedTo: data.assignedTo?._id || '',
                 stage: data.stage || 'new',
-                priceRange: data.priceRange || '',
-                dealValue: data.dealValue || '',
+                priceRange: data.priceRange ?? '',          // ✅ preserves 0
+                dealValue: data.dealValue ?? '',            // ✅ preserves 0
                 expectedClosureDate: data.expectedClosureDate ? data.expectedClosureDate.slice(0, 10) : '',
                 campaignId: data.campaignId || '',
                 campaignName: data.campaignName || '',
@@ -96,7 +96,47 @@ export default function useLeadEdit() {
         const toastId = toast.loading('Updating lead...');
         try {
             setLoading(true);
-            const res = await axios.put(`/api/user/lead/${id}`, form, { withCredentials: true });
+
+            // Build a payload with only the fields that actually changed.
+            const payload = {};
+
+            Object.entries(form).forEach(([key, value]) => {
+                let original;
+
+                switch (key) {
+                    case 'assignedTo':
+                        original = lead?.assignedTo?._id || '';
+                        break;
+                    case 'priceRange':
+                        original = lead?.priceRange ?? '';
+                        break;
+                    case 'dealValue':
+                        original = lead?.dealValue ?? '';
+                        break;
+                    case 'expectedClosureDate':
+                        original = lead?.expectedClosureDate
+                            ? lead.expectedClosureDate.slice(0, 10)
+                            : '';
+                        break;
+                    default:
+                        original = lead?.[key] ?? '';
+                }
+
+                const a = String(original ?? '');
+                const b = String(value ?? '');
+
+                if (a !== b) {
+                    payload[key] = value;
+                }
+            });
+
+            if (Object.keys(payload).length === 0) {
+                toast('No changes to save.', { id: toastId });
+                setLoading(false);
+                return;
+            }
+
+            const res = await axios.put(`/api/user/lead/${id}`, payload, { withCredentials: true });
             toast.success(res.data.message, { id: toastId });
             await getLead();
         } catch (error) {
@@ -104,7 +144,7 @@ export default function useLeadEdit() {
         } finally {
             setLoading(false);
         }
-    }, [id, form, getLead]);
+    }, [id, form, lead, getLead]);
 
     return {
         id,

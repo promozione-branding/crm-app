@@ -11,7 +11,7 @@ import Activities from '@/components/user/leads/form/Activities';
 import Call from '@/components/user/leads/form/Call';
 import Stage from '@/components/user/leads/form/Stage';
 import Task from '@/components/user/leads/form/Task';
-import Meetings from '@/components/user/leads/form/Meetings';
+import Meetings from '@/components/user/leads/form/Meetings'; 
 
 import useLeadEdit from './hooks/useLeadEdit';
 import EditHeader from './components/EditHeader';
