@@ -176,6 +176,19 @@ const LeadSchema = new mongoose.Schema(
 );
 
 // ============================================================
+// LOCK createdAt — IMMUTABLE FOREVER
+// ============================================================
+//
+// Once a lead is created (or inserted via upsert), its createdAt
+// can never be changed by any update operation — reassignment,
+// stage change, transfer, sync re-run, nothing.
+//
+// Mongoose silently strips any attempt to $set createdAt on
+// an update. Insert-time values from $setOnInsert still work.
+//
+LeadSchema.path('createdAt').immutable(true);
+
+// ============================================================
 // INDEXES
 // ============================================================
 
@@ -212,4 +225,4 @@ LeadSchema.index(
     }
 );
 
-export default mongoose.models.Lead || mongoose.model('Lead', LeadSchema);
+export default mongoose.models.Lead || mongoose.model('Lead', LeadSchema);11111
